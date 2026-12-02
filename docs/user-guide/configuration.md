@@ -110,6 +110,33 @@ The application is configurable via environment variables.
     > [!NOTE]
     > A comma-separated list of the intended recipient(s) of the JWT. At least one audience value must match the `aud` (audience) claim present in the incoming JWT. If unset, the API will not impose a check on the `aud` claim
 
+### `TENANT_ID`
+
+: Name of the one tenant whose tokens are accepted
+
+    - **Type:** string
+    - **Required:** No
+    - **Example:** `acme`
+
+    > [!NOTE]
+    > Set together with `TENANT_ORGANIZATION_ID` and `TENANT_M2M_CLIENT_ID`. When set, a valid token is refused with `403` unless its `tenant_id` claim equals this value, its `org_id` claim (when present) equals `TENANT_ORGANIZATION_ID`, a machine token (`gty` of `client-credentials`) has an `azp` equal to `TENANT_M2M_CLIENT_ID`, and a user token carries an `org_id`. If unset, no tenant check is made.
+
+### `TENANT_ORGANIZATION_ID`
+
+: Identifier of the tenant's organization, matched against the `org_id` claim
+
+    - **Type:** string
+    - **Required:** Only when `TENANT_ID` is set
+    - **Example:** `org_AbC123`
+
+### `TENANT_M2M_CLIENT_ID`
+
+: Client identifier of the tenant's machine-to-machine application, matched against the `azp` claim of machine tokens
+
+    - **Type:** string
+    - **Required:** Only when `TENANT_ID` is set
+    - **Example:** `aBcD1234`
+
 ### `DEFAULT_PUBLIC`
 
 : Default access policy for endpoints

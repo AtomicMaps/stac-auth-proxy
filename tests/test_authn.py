@@ -482,3 +482,119 @@ def test_allowed_audiences_configuration_formats(
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == expected_status
+
+
+TENANT_BINDING = {
+    "tenant_id": "acme",
+    "tenant_organization_id": "org_acme",
+    "tenant_m2m_client_id": "client_acme_m2m",
+}
+USER_TOKEN = {"sub": "user1", "tenant_id": "acme", "org_id": "org_acme"}
+MACHINE_TOKEN = {
+    "sub": "client_acme_m2m@clients",
+    "gty": "client-credentials",
+    "azp": "client_acme_m2m",
+    "tenant_id": "acme",
+}
+
+
+def _get_collections(source_api_server, token, **settings):
+    """Request /collections through a proxy built with the given settings."""
+    test_app = AppFactory(
+        oidc_discovery_url="https://example-stac-api.com/.well-known/openid-configuration",
+        default_public=False,
+        private_endpoints={r"^/(.*)$": ["GET"]},
+        **settings,
+    )(upstream_url=source_api_server)
+    return TestClient(test_app).get(
+        "/collections", headers={"Authorization": f"Bearer {token}"}
+    )
+
+
+@pytest.mark.parametrize(
+    "payload,expected_status",
+    [
+        pytest.param(USER_TOKEN, 200, id="own-user"),
+        pytest.param(MACHINE_TOKEN, 200, id="own-machine"),
+        pytest.param(
+            {**USER_TOKEN, "org_id": "org_other"}, 403, id="another-organization"
+        ),
+        pytest.param({**USER_TOKEN, "tenant_id": "other"}, 403, id="another-tenant"),
+        pytest.param({"sub": "user1", "org_id": "org_acme"}, 403, id="no-tenant-claim"),
+        pytest.param(
+            {"sub": "user1", "tenant_id": "acme"}, 403, id="user-without-organization"
+        ),
+        pytest.param(
+            {**MACHINE_TOKEN, "azp": "client_other_m2m"},
+            403,
+            id="another-machine-client",
+        ),
+        pytest.param(
+            {**MACHINE_TOKEN, "tenant_id": "other"}, 403, id="machine-another-tenant"
+        ),
+        pytest.param(
+            {**MACHINE_TOKEN, "org_id": "org_other"},
+            403,
+            id="machine-another-organization",
+        ),
+        pytest.param({}, 403, id="no-claims"),
+    ],
+)
+def test_tenant_binding(source_api_server, token_builder, payload, expected_status):
+    """A valid token is accepted only when it was issued for the bound tenant."""
+    response = _get_collections(
+        source_api_server, token_builder(payload), **TENANT_BINDING
+    )
+
+    assert response.status_code == expected_status
+    if expected_status == 403:
+        assert response.json() == {
+            "detail": "This token was not issued for this tenant"
+        }
+
+
+def test_tenant_binding_is_checked_before_scopes(source_api_server, token_builder):
+    """A foreign token holding the route's scope is still refused as foreign."""
+    test_app = AppFactory(
+        oidc_discovery_url="https://example-stac-api.com/.well-known/openid-configuration",
+        default_public=False,
+        private_endpoints={r"^/(.*)$": [("GET", "read:stac")]},
+        **TENANT_BINDING,
+    )(upstream_url=source_api_server)
+    token = token_builder(
+        {**USER_TOKEN, "org_id": "org_other", "permissions": ["read:stac"]}
+    )
+
+    response = TestClient(test_app).get(
+        "/collections", headers={"Authorization": f"Bearer {token}"}
+    )
+
+    assert response.status_code == 403
+    assert "tenant" in response.json()["detail"]
+
+
+def test_no_tenant_binding_accepts_any_tenant(source_api_server, token_builder):
+    """Without the settings, tokens are not held to a tenant."""
+    token = token_builder({**USER_TOKEN, "org_id": "org_other", "tenant_id": "other"})
+
+    assert _get_collections(source_api_server, token).status_code == 200
+
+
+def test_tenant_binding_must_be_complete(source_api_server):
+    """Setting only part of the tenant binding is a configuration error."""
+    with pytest.raises(ValueError, match="must be set together"):
+        _get_collections(source_api_server, "unused", tenant_id="acme")
+
+
+def test_foreign_token_on_public_route_is_anonymous(source_api_server, token_builder):
+    """On a public route a foreign token is ignored rather than refused."""
+    token = token_builder({**USER_TOKEN, "org_id": "org_other"})
+
+    response = _get_collections(
+        source_api_server,
+        token,
+        public_endpoints={r"^/collections$": ["GET"]},
+        **TENANT_BINDING,
+    )
+
+    assert response.status_code == 200

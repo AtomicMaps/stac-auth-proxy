@@ -59,6 +59,11 @@ class Settings(BaseSettings):
     oidc_discovery_internal_url: HttpUrl
     allowed_jwt_audiences: Optional[Sequence[str]] = None
 
+    # Tenant binding: set all three to accept only tokens issued for one tenant
+    tenant_id: Optional[str] = None
+    tenant_organization_id: Optional[str] = None
+    tenant_m2m_client_id: Optional[str] = None
+
     root_path: str = ""
     override_host: bool = True
     healthz_prefix: str = Field(pattern=_PREFIX_PATTERN, default="/healthz")
@@ -124,6 +129,20 @@ class Settings(BaseSettings):
         if not data.get("oidc_discovery_internal_url"):
             data["oidc_discovery_internal_url"] = data.get("oidc_discovery_url")
         return data
+
+    @model_validator(mode="after")
+    def _tenant_binding_is_complete(self) -> "Settings":
+        """Require the tenant binding settings together or not at all."""
+        binding = (
+            self.tenant_id,
+            self.tenant_organization_id,
+            self.tenant_m2m_client_id,
+        )
+        if any(binding) and not all(binding):
+            raise ValueError(
+                "TENANT_ID, TENANT_ORGANIZATION_ID and TENANT_M2M_CLIENT_ID must be set together"
+            )
+        return self
 
     @field_validator("allowed_jwt_audiences", mode="before")
     @classmethod
