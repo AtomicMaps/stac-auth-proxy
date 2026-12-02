@@ -76,6 +76,9 @@ class EnforceAuthMiddleware:
     oidc_discovery_url: HttpUrl
     allowed_jwt_audiences: Optional[Sequence[str]] = None
     proxy_options: bool = False
+    tenant_id: Optional[str] = None
+    tenant_organization_id: Optional[str] = None
+    tenant_m2m_client_id: Optional[str] = None
     state_key: str = "payload"
 
     _oidc_config: Optional[OidcService] = None
@@ -174,6 +177,22 @@ class EnforceAuthMiddleware:
                 headers={"WWW-Authenticate": "Bearer"},
             ) from e
 
+        # Check the token was issued for this tenant; on a public route a
+        # foreign token is treated as no token rather than refused
+        if self.tenant_id and not self._issued_for_tenant(payload):
+            if not auto_error:
+                return None
+            logger.warning(
+                "Refused a token from another tenant: tenant_id=%s org_id=%s azp=%s",
+                payload.get("tenant_id"),
+                payload.get("org_id"),
+                payload.get("azp"),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This token was not issued for this tenant",
+            )
+
         # Check authorization (scopes)
         if required_scopes:
             token_scopes = payload.get("permissions")
@@ -196,6 +215,26 @@ class EnforceAuthMiddleware:
                 )
 
         return payload
+
+    def _issued_for_tenant(self, payload: dict[str, Any]) -> bool:
+        """
+        Whether a validated token belongs to the tenant this proxy serves.
+
+        The `tenant_id` claim must name the tenant and `org_id`, when present, its
+        organization. A machine token must come from the tenant's own client and a
+        user token must carry an organization.
+        """
+        organization = payload.get("org_id")
+        if payload.get("gty") == "client-credentials":
+            known_caller = payload.get("azp") == self.tenant_m2m_client_id
+        else:
+            known_caller = organization is not None
+
+        return (
+            known_caller
+            and payload.get("tenant_id") == self.tenant_id
+            and organization in (None, self.tenant_organization_id)
+        )
 
     @property
     def oidc_config(self) -> OidcService:

@@ -158,6 +158,9 @@ def configure_app(
         oidc_discovery_url=settings.oidc_discovery_internal_url,
         allowed_jwt_audiences=settings.allowed_jwt_audiences,
         proxy_options=settings.proxy_options,
+        tenant_id=settings.tenant_id,
+        tenant_organization_id=settings.tenant_organization_id,
+        tenant_m2m_client_id=settings.tenant_m2m_client_id,
     )
 
     if settings.root_path or settings.upstream_url.path != "/":
